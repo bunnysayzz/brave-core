@@ -125,7 +125,7 @@ public class KeyringStore: ObservableObject, WalletObserverStore {
   @Published private(set) var lockedManually: Bool = false
   /// Whether or not the biometrics prompt is currently visible in the unlock view
   ///
-  /// Needed as a workaround that we show the prompt _after_ the restore completes, which unlocks the wallet
+  /// Needed as a workaround that we show the prompt _after_ recovery completes, which unlocks the wallet
   /// and dismisses the `UnlockWalletView`. We need to keep the unlock view/biometrics prompt up until
   /// the user dismisess it or enables it.
   @Published var isRestoreFromUnlockBiometricsPromptVisible: Bool = false
@@ -592,6 +592,62 @@ public class KeyringStore: ObservableObject, WalletObserverStore {
       await Domain.clearAllWalletPermissions(for: coin)
     }
     return isMnemonicValid
+  }
+
+  /// Verifies that a mnemonic matches the existing locked wallet without
+  /// changing wallet state.
+  @MainActor func verifyMnemonicForRecovery(
+    words: [String],
+    isLegacyEthSeedFormat: Bool
+  ) async -> BraveWallet.RecoverWalletResult {
+    await keyringService.verifyMnemonicForRecovery(
+      mnemonic: words.joined(separator: " "),
+      isLegacyEthSeedFormat: isLegacyEthSeedFormat
+    )
+  }
+
+  /// Recovers access to an existing locked wallet using its mnemonic and a new
+  /// password. Unlike `restoreWallet`, this never recreates the wallet from a
+  /// different seed.
+  @MainActor func recoverWallet(
+    words: [String],
+    password: String,
+    isLegacyEthSeedFormat: Bool,
+    allowImportedAccountRemoval: Bool
+  ) async -> BraveWallet.RecoverWalletResult {
+    await recoverWallet(
+      phrase: words.joined(separator: " "),
+      password: password,
+      isLegacyEthSeedFormat: isLegacyEthSeedFormat,
+      allowImportedAccountRemoval: allowImportedAccountRemoval
+    )
+  }
+
+  @MainActor func recoverWallet(
+    phrase: String,
+    password: String,
+    isLegacyEthSeedFormat: Bool,
+    allowImportedAccountRemoval: Bool
+  ) async -> BraveWallet.RecoverWalletResult {
+    guard !isRestoringWallet else {
+      return .internalError
+    }
+    isRestoringWallet = true
+    let result = await keyringService.recoverWallet(
+      mnemonic: phrase,
+      newPassword: password,
+      isLegacyEthSeedFormat: isLegacyEthSeedFormat,
+      allowImportedAccountRemoval: allowImportedAccountRemoval
+    )
+    isRestoringWallet = false
+    if result == .success {
+      passwordToSaveInBiometric = password
+      // Unlike restore, the backup state is owned by the browser side, which marks the wallet
+      // backed up when recovery re-encrypts it.
+      await updateInfo()
+      resetKeychainStoredPassword()
+    }
+    return result
   }
 
   @MainActor func addPrimaryAccount(
